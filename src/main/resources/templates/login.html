@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <title>Login with Passkey</title>
+    <meta charset="UTF-8">
+    <meta name="_csrf" th:content="${_csrf.token}"/>
+    <meta name="_csrf_header" th:content="${_csrf.headerName}"/>
+</head>
+<body>
+    <h1>Login with Passkey</h1>
+    
+    <div>
+        <input type="text" id="username" placeholder="Enter username">
+        <button onclick="loginWithPasskey()">Login with Passkey</button>
+    </div>
+    
+    <div id="message"></div>
+    
+    <script th:inline="javascript">
+        const csrfToken = document.querySelector('meta[name="_csrf"]').getAttribute('content');
+        const csrfHeader = document.querySelector('meta[name="_csrf_header"]').getAttribute('content');
+
+        async function loginWithPasskey() {
+            const username = document.getElementById('username').value;
+            
+            try {
+                // Get authentication options
+                const optionsResponse = await fetch('/api/login/options', {
+                    method: 'POST',
+                    headers: { 
+                        'Content-Type': 'application/json',
+                        [csrfHeader]: csrfToken  // CSRF token added here
+                    },
+                    body: JSON.stringify({ username })
+                });
+                
+                const options = await optionsResponse.json();
+                options.challenge = base64urlToBuffer(options.challenge);
+                
+                // Get credential
+                const assertion = await navigator.credentials.get({
+                    publicKey: options
+                });
+                
+                // Prepare assertion for server
+                const assertionJSON = {
+                    id: assertion.id,
+                    rawId: bufferToBase64url(assertion.rawId),
+                    response: {
+                        clientDataJSON: bufferToBase64url(assertion.response.clientDataJSON),
+                        authenticatorData: bufferToBase64url(assertion.response.authenticatorData),
+                        signature: bufferToBase64url(assertion.response.signature),
+                        userHandle: assertion.response.userHandle ? bufferToBase64url(assertion.response.userHandle) : null
+                    },
+                    type: assertion.type
+                };
+                
+                // Verify with server
+                const verifyResponse = await fetch('/api/login/verify', {
+                    method: 'POST',
+                    headers: { 
+                        'Content-Type': 'application/json',
+                        [csrfHeader]: csrfToken  // CSRF token added here
+                    },
+                    body: JSON.stringify(assertionJSON)
+                });
+                
+                const result = await verifyResponse.json();
+                
+                if (result.success) {
+                    document.getElementById('message').textContent = 'Login successful!';
+                    setTimeout(() => window.location.href = '/dashboard', 2000);
+                } else {
+                    document.getElementById('message').textContent = 'Login failed';
+                }
+                
+            } catch (error) {
+                console.error('Error:', error);
+                document.getElementById('message').textContent = 'Error: ' + error.message;
+            }
+        }
+        
+        function base64urlToBuffer(base64url) {
+            const base64 = base64url.replace(/-/g, '+').replace(/_/g, '/');
+            const binary = atob(base64);
+            const buffer = new Uint8Array(binary.length);
+            for (let i = 0; i < binary.length; i++) {
+                buffer[i] = binary.charCodeAt(i);
+            }
+            return buffer;
+        }
+        
+        function bufferToBase64url(buffer) {
+            const binary = String.fromCharCode(...new Uint8Array(buffer));
+            const base64 = btoa(binary);
+            return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+        }
+    </script>
+</body>
+</html>
